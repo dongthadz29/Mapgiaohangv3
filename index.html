@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shipper Map</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<link rel="stylesheet" href="style.css">
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+</head>
+
+<body>
+
+<header>
+  <span>🚚 Shipper Map</span>
+  <button id="btnMyPos">📍</button>
+</header>
+
+<div id="map"></div>
+
+<!-- PANEL TRÁI -->
+<div class="panel left">
+  <h3>Lưu địa điểm</h3>
+
+  <input id="customer" placeholder="Tên khách">
+  <input id="phone" placeholder="SĐT">
+  <button onclick="saveLocation()">💾 Lưu</button>
+
+  <hr>
+  <button onclick="exportData()">⬇ Xuất</button>
+  <input type="file" id="importFile" hidden>
+  <button onclick="chooseImport()">⬆ Nhập</button>
+</div>
+
+<!-- PANEL PHẢI -->
+<div class="panel right">
+  <h3>Danh sách đã lưu</h3>
+  <div id="list"></div>
+</div>
+
+<!-- NAVIGATION -->
+<div id="navBox"></div>
+<div id="distanceBox"></div>
+
+<script src="osrm.js"></script>
+
+<script>
+/* ================= MAP ================= */
+const map = L.map('map',{zoomControl:false}).setView([21.03,105.85],16);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+
+/* ================= GPS ================= */
+let myLatLng=null;
+let myMarker=null;
+let watchId=null;
+let activeTarget=null;
+let activeCustomer=null;
+
+const meIcon=L.divIcon({
+  className:'me',
+  html:'<div class="me-arrow"></div><div class="me-text">Tôi</div>',
+  iconSize:[30,30],
+  iconAnchor:[15,15]
+});
+
+function startGPS(){
+  watchId=navigator.geolocation.watchPosition(p=>{
+    myLatLng=[p.coords.latitude,p.coords.longitude];
+    if(!myMarker){
+      myMarker=L.marker(myLatLng,{icon:meIcon}).addTo(map);
+    }else{
+      myMarker.setLatLng(myLatLng);
+    }
+    if(activeTarget) updateDistance();
+  },err=>alert("Không lấy được GPS"),{
+    enableHighAccuracy:true,
+    maximumAge:1000
+  });
+}
+startGPS();
+
+document.getElementById('btnMyPos').onclick=()=>{
+  if(myLatLng) map.setView(myLatLng,18);
+};
+
+/* ================= DATA ================= */
+let locations=JSON.parse(localStorage.getItem('locations')||'[]');
+
+function save(){
+  localStorage.setItem('locations',JSON.stringify(locations));
+  render();
+}
+
+function saveLocation(){
+  if(!myLatLng) return alert("Chưa có GPS");
+  const c=document.getElementById('customer').value;
+  const p=document.getElementById('phone').value;
+  if(!c) return alert("Thiếu tên");
+  locations.push({customer:c,phone:p,lat:myLatLng[0],lng:myLatLng[1]});
+  save();
+}
+
+function render(){
+  const box=document.getElementById('list');
+  box.innerHTML='';
+  locations.forEach((l,i)=>{
+    const d=document.createElement('div');
+    d.className='item';
+    d.innerHTML=`
+      <b>${l.customer}</b><br>
+      ${l.phone}<br>
+      <button onclick="goTo(${i})">Đi tới</button>
+      <button onclick="del(${i})">Xoá</button>
+    `;
+    box.appendChild(d);
+  });
+}
+render();
+
+function del(i){
+  if(!confirm("Xoá địa điểm này?")) return;
+  locations.splice(i,1);
+  save();
+}
+
+function goTo(i){
+  const l=locations[i];
+  activeTarget=[l.lat,l.lng];
+  activeCustomer=l;
+  drawOSRMRoute(myLatLng,activeTarget);
+  map.setView(activeTarget,17);
+}
+
+/* ================= IMPORT / EXPORT ================= */
+function exportData(){
+  const blob=new Blob([JSON.stringify({locations})],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='shipper-data.json';
+  a.click();
+}
+
+function chooseImport(){
+  document.getElementById('importFile').click();
+}
+document.getElementById('importFile').onchange=e=>{
+  const r=new FileReader();
+  r.onload=ev=>{
+    try{
+      const d=JSON.parse(ev.target.result);
+      locations=d.locations||[];
+      save();
+      alert("Đã nhập dữ liệu");
+    }catch{
+      alert("File lỗi");
+    }
+  };
+  r.readAsText(e.target.files[0]);
+};
+
+/* ================= DISTANCE ================= */
+function updateDistance(){
+  if(!activeTarget||!myLatLng) return;
+  const d=map.distance(myLatLng,activeTarget);
+  document.getElementById('distanceBox').innerText=
+    d<1000?`${d.toFixed(0)} m`:`${(d/1000).toFixed(2)} km`;
+
+  if(d<15){
+    alert(`🎯 Đã đến nơi!\n${activeCustomer.customer}\n${activeCustomer.phone}`);
+    activeTarget=null;
+    document.getElementById('navBox').style.display='none';
+  }
+}
+</script>
+
+</body>
+</html>
